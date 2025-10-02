@@ -1,0 +1,192 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+  <meta charset="UTF-8">
+  <title>Aplikasi Simpan Foto Biodata</title>
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.19.2/xlsx.full.min.js"></script>
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/jszip/3.10.1/jszip.min.js"></script>
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/FileSaver.js/2.0.5/FileSaver.min.js"></script>
+  <style>
+    body { font-family: Arial, sans-serif; margin: 20px; }
+    .controls { margin-bottom: 20px; }
+    .siswa { border: 1px solid #ccc; padding: 10px; margin: 10px 0; display: flex; align-items: center; }
+    .siswa img { width: 80px; height: 100px; object-fit: cover; margin-right: 15px; border: 1px solid #aaa; }
+    .info { flex: 1; }
+    .btn { padding: 5px 10px; margin-left: 10px; background: #007BFF; color: white; border: none; cursor: pointer; border-radius: 5px; }
+    .btn:disabled { background: #aaa; cursor: not-allowed; }
+    #search { padding: 5px; width: 250px; margin-bottom: 10px; }
+    #loading { display:none; margin: 15px 0; font-weight: bold; color: green; }
+  </style>
+</head>
+<body>
+  <h2>Aplikasi Simpan Foto Biodata</h2>
+
+  <div class="controls">
+    <p><b>Upload file Excel Biodata:</b></p>
+    <input type="file" id="biodataFile" accept=".xlsx,.xls"><br><br>
+
+    <p><b>Upload file Excel Pendaftaran:</b></p>
+    <input type="file" id="pendaftaranFile" accept=".xlsx,.xls"><br><br>
+
+    <button class="btn" onclick="prosesData()">Proses Data</button>
+    <button class="btn" onclick="downloadSemua()">Download Semua (ZIP)</button>
+  </div>
+
+  <div id="loading">⏳ Sedang memproses data, harap tunggu...</div>
+  <hr>
+
+  <input type="text" id="search" placeholder="Cari Nama atau NISN..." onkeyup="filterSiswa()">
+  <div id="daftar"></div>
+
+  <script>
+    let biodata = [], pendaftaran = [], hasilGabung = [];
+
+    function readExcel(file, callback) {
+      const reader = new FileReader();
+      reader.onload = function(e) {
+        const data = new Uint8Array(e.target.result);
+        const workbook = XLSX.read(data, { type: "array" });
+        const sheetName = workbook.SheetNames[0];
+        const sheet = workbook.Sheets[sheetName];
+        const json = XLSX.utils.sheet_to_json(sheet);
+        callback(json);
+      };
+      reader.readAsArrayBuffer(file);
+    }
+
+    function prosesData() {
+      const biodataFile = document.getElementById("biodataFile").files[0];
+      const pendaftaranFile = document.getElementById("pendaftaranFile").files[0];
+
+      if (!biodataFile || !pendaftaranFile) {
+        alert("Harap upload kedua file Excel!");
+        return;
+      }
+
+      document.getElementById("loading").style.display = "block";
+
+      readExcel(biodataFile, function(data) {
+        biodata = data.map(row => ({
+          nisn: row["NISN"],
+          nama: (row["Nama Peserta"] || "").trim().toUpperCase()
+        }));
+
+        readExcel(pendaftaranFile, function(data2) {
+          pendaftaran = data2.map(row => ({
+            nama: (row["NAMA LENGKAP"] || "").trim().toUpperCase(),
+            foto: row["Upload Foto 3x4"]
+          }));
+
+          gabungData();
+          document.getElementById("loading").style.display = "none";
+        });
+      });
+    }
+
+    function gabungData() {
+      const container = document.getElementById("daftar");
+      container.innerHTML = "";
+      hasilGabung = [];
+
+      biodata.forEach(b => {
+        const p = pendaftaran.find(x => x.nama === b.nama);
+        let fotoUrl = null;
+        if (p && p.foto) {
+          const fileId = ambilFileId(p.foto);
+          if (fileId) fotoUrl = `https://drive.google.com/uc?export=download&id=${fileId}`;
+        }
+        hasilGabung.push({ nisn: b.nisn, nama: b.nama, foto: fotoUrl });
+      });
+
+      tampilkanSiswa(hasilGabung);
+    }
+
+    function tampilkanSiswa(data) {
+      const container = document.getElementById("daftar");
+      container.innerHTML = "";
+
+      data.forEach(s => {
+        const div = document.createElement("div");
+        div.className = "siswa";
+
+        const img = document.createElement("img");
+        img.src = s.foto || "https://via.placeholder.com/80x100?text=No+Foto";
+
+        const info = document.createElement("div");
+        info.className = "info";
+        info.innerHTML = `<b>${s.nama}</b><br>NISN: ${s.nisn}`;
+
+        const btn = document.createElement("button");
+        btn.className = "btn";
+        btn.textContent = "Download";
+        btn.disabled = !s.foto;
+        if (s.foto) {
+          btn.onclick = async () => {
+            const response = await fetch(s.foto);
+            const blob = await response.blob();
+            saveAs(blob, `${s.nisn}.jpg`);
+          };
+        }
+
+        div.appendChild(img);
+        div.appendChild(info);
+        div.appendChild(btn);
+        container.appendChild(div);
+      });
+    }
+
+    async function downloadSemua() {
+      if (hasilGabung.length === 0) {
+        alert("Belum ada data, silakan proses dulu.");
+        return;
+      }
+
+      let zip = new JSZip();
+      let count = 0;
+
+      document.getElementById("loading").innerText = "⏳ Sedang mendownload semua foto...";
+      document.getElementById("loading").style.display = "block";
+
+      for (let s of hasilGabung) {
+        if (s.foto) {
+          try {
+            const response = await fetch(s.foto);
+            if (response.ok) {
+              const blob = await response.blob();
+              zip.file(`${s.nisn}.jpg`, blob);
+              count++;
+            }
+          } catch (e) {
+            console.log("Gagal download foto:", s.nama);
+          }
+        }
+      }
+
+      if (count > 0) {
+        zip.generateAsync({ type: "blob" }).then(function(content) {
+          saveAs(content, "Biodata_Foto.zip");
+          document.getElementById("loading").style.display = "none";
+        });
+      } else {
+        alert("Tidak ada foto yang bisa diunduh.");
+        document.getElementById("loading").style.display = "none";
+      }
+    }
+
+    function filterSiswa() {
+      const q = document.getElementById("search").value.toUpperCase();
+      const hasil = hasilGabung.filter(s =>
+        s.nama.includes(q) || (s.nisn && s.nisn.toString().includes(q))
+      );
+      tampilkanSiswa(hasil);
+    }
+
+    function ambilFileId(link) {
+      if (!link) return null;
+      if (link.includes("id=")) return link.split("id=")[1];
+      if (link.includes("/d/")) return link.split("/d/")[1].split("/")[0];
+      return null;
+    }
+  </script>
+</body>
+</html>
